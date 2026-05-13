@@ -1,0 +1,198 @@
+=============================================================
+CARGA DEL DATASET
+=============================================================
+
+-- Carga del dataset de Spotify
+tracks_raw = LOAD 'input/spotify/dataset.csv'
+    USING PigStorage(',')
+    AS (
+        row_number:int,
+        track_id:chararray,
+        artists:chararray,
+        album_name:chararray,
+        track_name:chararray,
+        popularity:int,
+        duration_ms:int,
+        explicit:chararray,
+        danceability:double,
+        energy:double,
+        key_music:int,
+        loudness:double,
+        mode_music:int,
+        speechiness:double,
+        acousticness:double,
+        instrumentalness:double,
+        liveness:double,
+        valence:double,
+        tempo:double,
+        time_signature:int,
+        track_genre:chararray
+    );
+
+-- Eliminación de la línea de cabecera
+tracks = FILTER tracks_raw BY row_number != 0 AND row_number IS NOT NULL;
+
+
+=============================================================
+APARTADO 1A - CÁLCULO DE VARIABILIDAD DE VARIABLES
+=============================================================
+
+-- Variabilidad de popularity
+pop_distinct = DISTINCT (FOREACH tracks GENERATE popularity);
+pop_group    = GROUP pop_distinct ALL;
+pop_var      = FOREACH pop_group GENERATE 'popularity' AS feature, COUNT(pop_distinct) AS variability;
+
+-- Variabilidad de duration_ms
+dur_distinct = DISTINCT (FOREACH tracks GENERATE duration_ms);
+dur_group    = GROUP dur_distinct ALL;
+dur_var      = FOREACH dur_group GENERATE 'duration_ms' AS feature, COUNT(dur_distinct) AS variability;
+
+-- Variabilidad de key_music
+key_distinct = DISTINCT (FOREACH tracks GENERATE key_music);
+key_group    = GROUP key_distinct ALL;
+key_var      = FOREACH key_group GENERATE 'key_music' AS feature, COUNT(key_distinct) AS variability;
+
+-- Variabilidad de time_signature
+ts_distinct  = DISTINCT (FOREACH tracks GENERATE time_signature);
+ts_group     = GROUP ts_distinct ALL;
+ts_var       = FOREACH ts_group GENERATE 'time_signature' AS feature, COUNT(ts_distinct) AS variability;
+
+-- Variabilidad de track_genre
+tg_distinct  = DISTINCT (FOREACH tracks GENERATE track_genre);
+tg_group     = GROUP tg_distinct ALL;
+tg_var       = FOREACH tg_group GENERATE 'track_genre' AS feature, COUNT(tg_distinct) AS variability;
+
+-- Variabilidad de danceability
+dan_distinct = DISTINCT (FOREACH tracks GENERATE danceability);
+dan_group    = GROUP dan_distinct ALL;
+dan_var      = FOREACH dan_group GENERATE 'danceability' AS feature, COUNT(dan_distinct) AS variability;
+
+-- Variabilidad de energy
+ene_distinct = DISTINCT (FOREACH tracks GENERATE energy);
+ene_group    = GROUP ene_distinct ALL;
+ene_var      = FOREACH ene_group GENERATE 'energy' AS feature, COUNT(ene_distinct) AS variability;
+
+-- Variabilidad de loudness
+lou_distinct = DISTINCT (FOREACH tracks GENERATE loudness);
+lou_group    = GROUP lou_distinct ALL;
+lou_var      = FOREACH lou_group GENERATE 'loudness' AS feature, COUNT(lou_distinct) AS variability;
+
+-- Variabilidad de tempo
+tem_distinct = DISTINCT (FOREACH tracks GENERATE tempo);
+tem_group    = GROUP tem_distinct ALL;
+tem_var      = FOREACH tem_group GENERATE 'tempo' AS feature, COUNT(tem_distinct) AS variability;
+
+-- Variabilidad de speechiness
+spe_distinct = DISTINCT (FOREACH tracks GENERATE speechiness);
+spe_group    = GROUP spe_distinct ALL;
+spe_var      = FOREACH spe_group GENERATE 'speechiness' AS feature, COUNT(spe_distinct) AS variability;
+
+
+-- Unión de todos los resultados
+all_var = UNION pop_var, dur_var, key_var, ts_var, tg_var,
+                dan_var, ene_var, lou_var, tem_var, spe_var;
+
+-- Orden de menor a mayor variabilidad
+all_var_ordered = ORDER all_var BY variability ASC;
+
+STORE all_var_ordered INTO 'output/spotify/variability' USING PigStorage(',');
+
+
+=============================================================
+APARTADO 1B - ESTADÍSTICAS DE VARIABILIDAD
+=============================================================
+
+all_var_grouped = GROUP all_var ALL;
+
+variability_stats = FOREACH all_var_grouped GENERATE
+    MIN(all_var.variability) AS min_var,
+    MAX(all_var.variability) AS max_var,
+    AVG(all_var.variability) AS avg_var;
+
+STORE variability_stats INTO 'output/spotify/variability_stats' USING PigStorage(',');
+
+
+=============================================================
+APARTADO 2 - PROYECCIÓN, SELECCIÓN Y AGRUPAMIENTO
+=============================================================
+
+-- Proyección sobre tres características
+projected = FOREACH tracks GENERATE popularity, duration_ms, loudness;
+
+STORE projected INTO 'output/spotify/projection' USING PigStorage(',');
+
+
+-- Selección con condiciones
+-- Canciones con:
+--   popularidad > 50
+--   duración > 3 minutos
+--   loudness > -10 dB
+filtered = FILTER tracks BY
+    popularity > 50
+    AND duration_ms > 180000
+    AND loudness > -10.0;
+
+STORE filtered INTO 'output/spotify/filtered' USING PigStorage(',');
+
+
+-- Agrupamiento por popularidad y cálculo de estadísticas
+pop_grouped = GROUP filtered BY popularity;
+
+summary = FOREACH pop_grouped GENERATE
+    group                     AS popularity,
+    COUNT(filtered)           AS num_tracks,
+    AVG(filtered.duration_ms) AS avg_duration_ms,
+    MIN(filtered.duration_ms) AS min_duration_ms,
+    MAX(filtered.duration_ms) AS max_duration_ms,
+    AVG(filtered.loudness)    AS avg_loudness,
+    MIN(filtered.loudness)    AS min_loudness,
+    MAX(filtered.loudness)    AS max_loudness;
+
+summary_ordered = ORDER summary BY num_tracks DESC;
+
+STORE summary_ordered INTO 'output/spotify/summary_by_popularity' USING PigStorage(',');
+
+
+=============================================================
+APARTADO 3 - CONSULTA EQUIVALENTE A IMPALA
+=============================================================
+
+-- Filtro equivalente al WHERE
+tracks_filtered = FILTER tracks BY
+    (
+        (danceability > 0.7 AND energy > 0.6)
+        OR
+        (acousticness > 0.7 AND valence < 0.4)
+    )
+    AND popularity > 0;
+
+
+-- Proyección equivalente al SELECT
+tracks_projected = FOREACH tracks_filtered GENERATE
+    track_name,
+    artists,
+    track_genre,
+    danceability,
+    energy,
+    acousticness,
+    valence,
+    popularity;
+
+
+-- Eliminación de duplicados (DISTINCT)
+tracks_distinct = DISTINCT tracks_projected;
+
+
+-- Ordenación por popularidad descendente
+tracks_ordered = ORDER tracks_distinct BY popularity DESC;
+
+
+-- Límite de resultados
+tracks_top100 = LIMIT tracks_ordered 100;
+
+
+STORE tracks_top100 INTO 'output/spotify/impala_equivalent' USING PigStorage(',');
+
+=============================================================
+FIN 
+=============================================================
